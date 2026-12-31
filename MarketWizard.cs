@@ -587,8 +587,18 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         ImGui.SameLine();
         if (ImGui.SmallButton("Aggressive##mwAggressive"))
         {
+            var bestDisplayed = _bestCompetingRate >= 1 ? _bestCompetingRate : 1.0 / _bestCompetingRate;
+            var targetDisplayed = Math.Max(0.1, bestDisplayed - 0.1);
             _wantQty = 100;
-            _haveQty = Math.Max(1, (int)Math.Round(_wantQty * _bestCompetingRate) + 1);
+            if (_bestCompetingRate >= 1)
+            {
+                _haveQty = Math.Max(1, (int)Math.Round(_wantQty * targetDisplayed));
+            }
+            else
+            {
+                _haveQty = 100;
+                _wantQty = Math.Max(1, (int)Math.Round(_haveQty * targetDisplayed));
+            }
             _suggestedRate = (double)_haveQty / _wantQty;
         }
 
