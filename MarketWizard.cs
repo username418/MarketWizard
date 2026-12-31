@@ -388,40 +388,30 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
     }
 
     // Pick the simplest coprime fraction strictly below bestRate, apply it as the
-    // suggested offer (qty pair), with a widened-tolerance retry and a best-offset
-    // last resort so the suggestion always beats (undercuts) the competition.
+    // suggested offer (qty pair). Rounds bestRate down to one decimal place
+    // (3.98 -> 3.9, 1.12 -> 1.1) when possible, so the suggestion is a clean
+    // undercut rather than strictly bestRate - 0.1. Falls back to best - offset.
     private void ApplyCoprimeSuggestion(double bestRate, int offset)
     {
-        // Offer less than competitors: largest coprime strictly below best within tolerance.
-        var (num, den) = FindCoprimeApproximationBelow(bestRate, 100, 0.15);
-        bool usedFallback = !(((double)num / den) < bestRate);
-        if (usedFallback)
+        // Round bestRate down to one decimal place.
+        var target = Math.Floor(bestRate * 10.0) / 10.0;
+        if (target >= bestRate) target -= 0.1; // ensure strictly below bestRate
+        if (target <= 0)
         {
-            // Nothing close enough; widen tolerance to still beat the competition
-            // with a clean ratio below best.
-            var (num2, den2) = FindCoprimeApproximationBelow(bestRate, 100, 0.5);
-            if (!(((double)num2 / den2) < bestRate))
-            {
-                // Still nothing; last resort: best - offset.
-                var suggested = bestRate - offset;
-                if (suggested <= 0) suggested = 0.1;
-                _suggestedRate = suggested;
-                _wantQty = Math.Max(1, Settings.DefaultWantQty.Value);
-                _haveQty = Math.Max(1, (int)Math.Round(_wantQty * _suggestedRate));
-            }
-            else
-            {
-                _suggestedRate = (double)num2 / den2;
-                _wantQty = den2;
-                _haveQty = num2;
-            }
+            target = bestRate - offset;
+            if (target <= 0) target = 0.1;
         }
-        else
-        {
-            _suggestedRate = (double)num / den;
-            _wantQty = den;
-            _haveQty = num;
-        }
+
+        // Express the target as the simplest coprime whole-number pair.
+        var want = 10;
+        var have = Math.Max(1, (int)Math.Round(target * want));
+        var g = Gcd(have, want);
+        have /= g;
+        want /= g;
+
+        _suggestedRate = (double)have / want;
+        _wantQty = want;
+        _haveQty = have;
     }
 
     // Competing maker orders on the offered side: "Give X offered for 1 wanted".
