@@ -72,6 +72,18 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         if (itemKey != _lastItemKey)
         {
             _lastItemKey = itemKey;
+
+            // Chaos Orb pairs auto-choose the suggestion direction: having chaos
+            // asks above it, wanting chaos undercuts the competition.
+            if (IsChaosOrb(offeredItemType))
+            {
+                Settings.SuggestAbove.Value = true;
+            }
+            else if (IsChaosOrb(wantedItemType))
+            {
+                Settings.SuggestAbove.Value = false;
+            }
+
             RefreshSuggestion(panel);
             _applyStatus = "";
         }
@@ -468,6 +480,14 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         }
 
         return filtered.Max(x => x.Rate);
+    }
+
+    // Chaos Orb is identified by its exact base name (the same value the UI
+    // prints after "Have:"/"Want:").
+    private static bool IsChaosOrb(BaseItemType item)
+    {
+        return item is not null
+            && string.Equals(item.BaseName, "Chaos Orb", StringComparison.OrdinalIgnoreCase);
     }
 
     private static int Gcd(int a, int b)
