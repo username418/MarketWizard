@@ -426,17 +426,29 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
     // Competing maker orders on the offered side: "Give X offered for 1 wanted".
     // Best competing offer = max offered-per-wanted; suggested = best + offset (big ratios)
     // or smallest coprime above best within tolerance (mid ratios).
+    // Ignores listings whose ListedCount is below MinListedCountPct% of the max count
+    // (filters lone whale/small-count outliers before picking best competing price).
     private double ComputeSuggestedRate(CurrencyExchangePanel panel)
     {
-        var rates = panel.OfferedItemStock
+        var listings = panel.OfferedItemStock
             .Where(x => x.Give > 0 && x.Get > 0)
-            .Select(x => (double)x.Get / x.Give);
-        if (!rates.Any())
+            .Select(x => (Rate: (double)x.Get / x.Give, Count: x.ListedCount))
+            .Where(x => x.Count > 0)
+            .ToList();
+        if (!listings.Any())
         {
             return 1;
         }
 
-        return rates.Max();
+        var maxCount = listings.Max(x => x.Count);
+        var threshold = maxCount * Settings.MinListedCountPct.Value / 100.0;
+        var filtered = listings.Where(x => x.Count >= threshold).ToList();
+        if (!filtered.Any())
+        {
+            return 1;
+        }
+
+        return filtered.Max(x => x.Rate);
     }
 
     private static int Gcd(int a, int b)

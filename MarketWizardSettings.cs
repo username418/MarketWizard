@@ -20,4 +20,8 @@ public class MarketWizardSettings : ISettings
 
     //Default wanted quantity when a new currency pair is detected.
     public RangeNode<int> DefaultWantQty { get; set; } = new RangeNode<int>(1, 1, 1_000_000);
+
+    //Ignore order-book listings whose count is below this % of the max count
+    //(filters lone whale/small-count outliers before picking best competing price).
+    public RangeNode<int> MinListedCountPct { get; set; } = new RangeNode<int>(1, 0, 100);
 }
