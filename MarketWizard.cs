@@ -611,6 +611,14 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
                 _haveQty = 100;
                 _wantQty = Math.Max(1, (int)Math.Round(_haveQty * targetDisplayed));
             }
+            // Reduce to simplest whole-number pair (170:100 -> 17:10) so we
+            // don't offer more currency than needed to hit the target ratio.
+            var g = Gcd(_haveQty, _wantQty);
+            if (g > 1)
+            {
+                _haveQty /= g;
+                _wantQty /= g;
+            }
             _suggestedRate = (double)_haveQty / _wantQty;
         }
 
