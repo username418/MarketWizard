@@ -1,0 +1,3 @@
+Build failed:
+[20/12/2026 10:36:08, E:\scripts\p0e\ALWAYS ON\Big\Plugins\Source\MarketWizard\MarketWizard.cs(134, 42)] CS1503: Argument 1: cannot convert from 'System.Span<System.Numerics.Vector2>' to 'System.Numerics.Vector2*'
+[20/12/2026 10:36:08, E:\scripts\p0e\ALWAYS ON\Big\Plugins\Source\MarketWizard\MarketWizard.cs(135, 42)] CS1503: Argument 1: cannot convert from 'System.Span<System.Numerics.Vector2>' to 'System.Numerics.Vector2*'
