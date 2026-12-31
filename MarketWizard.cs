@@ -27,7 +27,6 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
     private double _suggestedRate;
     private double _bestCompetingRate;
     private string _lastItemKey = "";
-    private string _lastStockSignature = "";
     private string _applyStatus = "";
     private bool _isApplying;
 
@@ -75,18 +74,6 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
             _lastItemKey = itemKey;
             RefreshSuggestion(panel);
             _applyStatus = "";
-        }
-
-        // Auto-refresh when market prices (stock) change.
-        var stockSignature = string.Join(",", panel.OfferedItemStock.Select(x => $"{x.Give}/{x.Get}:{x.ListedCount}")) + "|" +
-                            string.Join(",", panel.WantedItemStock.Select(x => $"{x.Give}/{x.Get}:{x.ListedCount}"));
-        if (stockSignature != _lastStockSignature)
-        {
-            _lastStockSignature = stockSignature;
-            if (itemKey == _lastItemKey)
-            {
-                RefreshSuggestion(panel);
-            }
         }
 
         var viewport = ImGui.GetMainViewport();
