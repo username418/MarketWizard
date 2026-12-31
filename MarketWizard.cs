@@ -107,7 +107,7 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
                 .Item2.ToList();
             var wantedItemStockRest = panel.WantedItemStock.FirstOrDefault(x => x.Give == 0 && x.Get == 0);
             var offeredItemStockRest = panel.OfferedItemStock.FirstOrDefault(x => x.Give == 0 && x.Get == 0);
-            if (leftPoints.Any() || leftPoints.Any())
+            if (leftPoints.Any() || rightPoints.Any())
             {
                 var trueLeftmostX = leftPoints.Concat(rightPoints).First().Ratio;
                 var trueRightmostX = leftPoints.Concat(rightPoints).Last().Ratio;
@@ -133,10 +133,11 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
                 Vector2 UvToXyBottom(Vector2 v) => v * new Vector2(graphSizeX, 0) + new Vector2(0, graphSizeY);
 
                 var topY = Math.Max(leftPoints.FirstOrDefault().ListedCount, rightPoints.LastOrDefault().ListedCount);
-                var leftPointsUv = leftPoints.Select(x => new Vector2(RatioToU(x.Ratio), MathF.Log(x.ListedCount + 1) / MathF.Log(topY)))
+                var logTopY = topY > 1.0f ? MathF.Log(topY) : 1.0f; // avoid div-by-zero when topY == 1
+                var leftPointsUv = leftPoints.Select(x => new Vector2(RatioToU(x.Ratio), MathF.Log(x.ListedCount + 1) / logTopY))
                     .Prepend(new Vector2(0, 0))
                     .ToList();
-                var rightPointsUv = rightPoints.Select(x => new Vector2(RatioToU(x.Ratio), MathF.Log(x.ListedCount + 1) / MathF.Log(topY)))
+                var rightPointsUv = rightPoints.Select(x => new Vector2(RatioToU(x.Ratio), MathF.Log(x.ListedCount + 1) / logTopY))
                     .Append(new Vector2(1, 0))
                     .ToList();
 
@@ -336,58 +337,66 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         var bestRate = ComputeSuggestedRate(panel);
         _bestCompetingRate = bestRate;
 
-        var offset = Settings.PriceOffset.Value;
-        if (bestRate >= 5.0)
-        {
-            // Big ratios: smallest integer strictly above best (top of book).
-            var wantQty = Math.Max(1, Settings.DefaultWantQty.Value);
-            _wantQty = wantQty;
-            _haveQty = Math.Max(1, (int)Math.Floor(bestRate * wantQty) + offset);
-            _suggestedRate = (double)_haveQty / _wantQty;
-        }
-        if (bestRate >= 5.0)
-        {
-            // Big ratios: smallest integer strictly above best (top of book).
-            var wantQty = Math.Max(1, Settings.DefaultWantQty.Value);
-            _wantQty = wantQty;
-            _haveQty = Math.Max(1, (int)Math.Floor(bestRate * wantQty) + offset);
-            _suggestedRate = (double)_haveQty / _wantQty;
-        }
-        else
-        {
-            ApplyCoprimeSuggestion(bestRate, offset);
-        }
+        ComputeSuggestion(bestRate, Settings.PriceOffset.Value, 2.0); // normal: nearest 0.5 below
 
         if (_wantQty < 1) _wantQty = 1;
         if (_haveQty < 1) _haveQty = 1;
         _suggestedRate = (double)_haveQty / _wantQty;
     }
 
+    // Compute the suggested offer. precision is the display-space undercut step
+    // (2.0 = nearest 0.5 below, 10.0 = nearest 0.1 below).
+    private void ComputeSuggestion(double bestRate, int offset, double precision)
+    {
+        // "-1 method" for inverted ratios at 1:6 and up (whole-number undercut).
+        if (bestRate < 1.0 && 1.0 / bestRate >= 6.0)
+        {
+            var wantQty = Math.Max(1, (int)Math.Round(1.0 / bestRate - 1.0));
+            _haveQty = 1;
+            _wantQty = wantQty;
+            _suggestedRate = 1.0 / wantQty;
+            return;
+        }
+
+        // Big ratios: smallest integer strictly above best (top of book).
+        if (bestRate >= 5.0)
+        {
+            var wantQty = Math.Max(1, Settings.DefaultWantQty.Value);
+            _wantQty = wantQty;
+            _haveQty = Math.Max(1, (int)Math.Floor(bestRate * wantQty) + offset);
+            _suggestedRate = (double)_haveQty / _wantQty;
+            return;
+        }
+
+        ApplyCoprimeSuggestion(bestRate, offset, precision);
+    }
+
     // Undercut the best competing price in displayed "1:X" space (always >= 1):
-    // round best down to one decimal place (4.00 -> 3.9, 1.12 -> 1.1) so the
-    // suggestion is a clean, gentle undercut rather than a whole-number -1 jump.
-    // Works in display space so the < 1 inversion doesn't flip the direction.
-    private void ApplyCoprimeSuggestion(double bestRate, int offset)
+    // round best down to the nearest precision step below (2.0 -> 0.5 steps,
+    // 10.0 -> 0.1 steps) so the suggestion is a clean undercut. Works in
+    // display space so the < 1 inversion doesn't flip the direction.
+    private void ApplyCoprimeSuggestion(double bestRate, int offset, double precision)
     {
         // Best competing rate expressed in the displayed "1:X" form.
         var bestDisplay = bestRate >= 1 ? bestRate : 1.0 / bestRate;
 
-        // Undercut by rounding down to one decimal place in display space.
-        var targetDisplay = Math.Floor(bestDisplay * 10.0) / 10.0;
-        if (targetDisplay >= bestDisplay) targetDisplay -= 0.1; // strictly below best
-        if (targetDisplay <= 0) targetDisplay = Math.Max(0.1, bestDisplay - offset);
+        // Undercut by rounding down to a precision step below in display space.
+        var targetDisplay = Math.Floor(bestDisplay * precision) / precision;
+        if (targetDisplay >= bestDisplay) targetDisplay -= 1.0 / precision; // strictly below best
+        if (targetDisplay <= 0) targetDisplay = Math.Max(1.0 / precision, bestDisplay - offset);
 
+        var baseDen = Math.Max(1, (int)precision);
         int have, want;
         if (bestRate >= 1)
         {
             // rate >= 1: have/want == targetDisplay
-            want = 10;
+            want = baseDen;
             have = Math.Max(1, (int)Math.Round(targetDisplay * want));
         }
         else
         {
             // rate < 1: want/have == targetDisplay  =>  have/want == 1/targetDisplay
-            have = 10;
+            have = baseDen;
             want = Math.Max(1, (int)Math.Round(targetDisplay * have));
         }
 
@@ -396,7 +405,7 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         {
             var d = have / (double)want;
             var shown = d >= 1 ? d : 1.0 / d;
-            if (shown < bestDisplay || have <= 1 && want <= 1) break;
+            if (shown < bestDisplay || (have <= 1 && want <= 1)) break;
             if (bestRate >= 1) have = Math.Max(1, have - 1); // lower have/want
             else want = Math.Max(1, want - 1);                 // lower want/have
             if (have <= 1 && want <= 1) break;
@@ -451,16 +460,6 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         return a == 0 ? 1 : a;
     }
 
-    // Simplify a fraction given as numerator/denominator (scaled integers).
-    private static (int num, int den) SimplifyFraction(int num, int den)
-    {
-        if (den == 0) return (num, 1);
-        var g = Gcd(num, den);
-        return (num / g, den / g);
-    }
-
-    
-
     private void DrawTradeOfferPanel(BaseItemType wanted, BaseItemType offered, int realWant, int realHave)
     {
         ImGui.Text($"Have: {offered.BaseName}");
@@ -506,27 +505,7 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         ImGui.SameLine();
         if (ImGui.SmallButton("Aggressive##mwAggressive"))
         {
-            var bestDisplayed = _bestCompetingRate >= 1 ? _bestCompetingRate : 1.0 / _bestCompetingRate;
-            var targetDisplayed = Math.Max(0.1, bestDisplayed - 0.1);
-            _wantQty = 100;
-            if (_bestCompetingRate >= 1)
-            {
-                _haveQty = Math.Max(1, (int)Math.Round(_wantQty * targetDisplayed));
-            }
-            else
-            {
-                _haveQty = 100;
-                _wantQty = Math.Max(1, (int)Math.Round(_haveQty * targetDisplayed));
-            }
-            // Reduce to simplest whole-number pair (170:100 -> 17:10) so we
-            // don't offer more currency than needed to hit the target ratio.
-            var g = Gcd(_haveQty, _wantQty);
-            if (g > 1)
-            {
-                _haveQty /= g;
-                _wantQty /= g;
-            }
-            _suggestedRate = (double)_haveQty / _wantQty;
+            ComputeSuggestion(_bestCompetingRate, Settings.PriceOffset.Value, 10.0); // aggressive: nearest 0.1 below
         }
 
         ImGui.SameLine();
