@@ -387,23 +387,24 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         _suggestedRate = (double)_haveQty / _wantQty;
     }
 
-    // Pick the simplest coprime fraction strictly above bestRate, apply it as the
-    // suggested offer (qty pair), with a widened-tolerance retry and a best+offset
-    // last resort so the suggestion always beats the competition.
+    // Pick the simplest coprime fraction strictly below bestRate, apply it as the
+    // suggested offer (qty pair), with a widened-tolerance retry and a best-offset
+    // last resort so the suggestion always beats (undercuts) the competition.
     private void ApplyCoprimeSuggestion(double bestRate, int offset)
     {
-        // Offer more than competitors: smallest coprime strictly above best within tolerance.
-        var (num, den) = FindCoprimeApproximationAbove(bestRate, 9, 0.15);
-        bool usedFallback = (num == 1 && den == 1 && bestRate > 1.0);
+        // Offer less than competitors: largest coprime strictly below best within tolerance.
+        var (num, den) = FindCoprimeApproximationBelow(bestRate, 20, 0.15);
+        bool usedFallback = !(((double)num / den) < bestRate);
         if (usedFallback)
         {
             // Nothing close enough; widen tolerance to still beat the competition
-            // with a clean ratio (e.g. 7/2 = 3.5 above 3.3363).
-            var (num2, den2) = FindCoprimeApproximationAbove(bestRate, 9, 0.5);
-            if (num2 == 1 && den2 == 1 && bestRate > 1.0)
+            // with a clean ratio below best.
+            var (num2, den2) = FindCoprimeApproximationBelow(bestRate, 20, 0.5);
+            if (!(((double)num2 / den2) < bestRate))
             {
-                // Still nothing; last resort: best + offset.
-                var suggested = bestRate + offset;
+                // Still nothing; last resort: best - offset.
+                var suggested = bestRate - offset;
+                if (suggested <= 0) suggested = 0.1;
                 _suggestedRate = suggested;
                 _wantQty = Math.Max(1, Settings.DefaultWantQty.Value);
                 _haveQty = Math.Max(1, (int)Math.Round(_wantQty * _suggestedRate));
