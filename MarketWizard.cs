@@ -393,13 +393,13 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
     private void ApplyCoprimeSuggestion(double bestRate, int offset)
     {
         // Offer less than competitors: largest coprime strictly below best within tolerance.
-        var (num, den) = FindCoprimeApproximationBelow(bestRate, 20, 0.15);
+        var (num, den) = FindCoprimeApproximationBelow(bestRate, 100, 0.15);
         bool usedFallback = !(((double)num / den) < bestRate);
         if (usedFallback)
         {
             // Nothing close enough; widen tolerance to still beat the competition
             // with a clean ratio below best.
-            var (num2, den2) = FindCoprimeApproximationBelow(bestRate, 20, 0.5);
+            var (num2, den2) = FindCoprimeApproximationBelow(bestRate, 100, 0.5);
             if (!(((double)num2 / den2) < bestRate))
             {
                 // Still nothing; last resort: best - offset.
