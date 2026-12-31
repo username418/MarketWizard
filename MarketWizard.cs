@@ -345,24 +345,13 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
             _haveQty = Math.Max(1, (int)Math.Floor(bestRate * wantQty) + offset);
             _suggestedRate = (double)_haveQty / _wantQty;
         }
-        else if (bestRate < 1.0)
+        if (bestRate >= 5.0)
         {
-            // Item worth more than the wanted currency (ratio < 1 offered-per-wanted).
-            // Undercut in "wanted-per-item" space: charge 1 less wanted unit per item.
-            // Kick in at 4:1 or higher (wanted-per-item >= 4); below that use coprime math.
-            var wantedPerItem = 1.0 / bestRate;
-            if (wantedPerItem >= 4.0)
-            {
-                // "-1 method": 10:1 -> 9:1, i.e. 1 item for (wantedPerItem - 1) wanted.
-                var wantQty = Math.Max(1, (int)Math.Round(wantedPerItem - 1.0));
-                _haveQty = 1;
-                _wantQty = wantQty;
-                _suggestedRate = 1.0 / wantQty;
-            }
-            else
-            {
-                ApplyCoprimeSuggestion(bestRate, offset);
-            }
+            // Big ratios: smallest integer strictly above best (top of book).
+            var wantQty = Math.Max(1, Settings.DefaultWantQty.Value);
+            _wantQty = wantQty;
+            _haveQty = Math.Max(1, (int)Math.Floor(bestRate * wantQty) + offset);
+            _suggestedRate = (double)_haveQty / _wantQty;
         }
         else
         {
@@ -374,27 +363,47 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         _suggestedRate = (double)_haveQty / _wantQty;
     }
 
-    // Pick the simplest coprime fraction strictly below bestRate, apply it as the
-    // suggested offer (qty pair). Rounds bestRate down to one decimal place
-    // (3.98 -> 3.9, 1.12 -> 1.1) when possible, so the suggestion is a clean
-    // undercut rather than strictly bestRate - 0.1. Falls back to best - offset.
+    // Undercut the best competing price in displayed "1:X" space (always >= 1):
+    // round best down to one decimal place (4.00 -> 3.9, 1.12 -> 1.1) so the
+    // suggestion is a clean, gentle undercut rather than a whole-number -1 jump.
+    // Works in display space so the < 1 inversion doesn't flip the direction.
     private void ApplyCoprimeSuggestion(double bestRate, int offset)
     {
-        // Round bestRate down to one decimal place.
-        var target = Math.Floor(bestRate * 10.0) / 10.0;
-        if (target >= bestRate) target -= 0.1; // ensure strictly below bestRate
-        if (target <= 0)
+        // Best competing rate expressed in the displayed "1:X" form.
+        var bestDisplay = bestRate >= 1 ? bestRate : 1.0 / bestRate;
+
+        // Undercut by rounding down to one decimal place in display space.
+        var targetDisplay = Math.Floor(bestDisplay * 10.0) / 10.0;
+        if (targetDisplay >= bestDisplay) targetDisplay -= 0.1; // strictly below best
+        if (targetDisplay <= 0) targetDisplay = Math.Max(0.1, bestDisplay - offset);
+
+        int have, want;
+        if (bestRate >= 1)
         {
-            target = bestRate - offset;
-            if (target <= 0) target = 0.1;
+            // rate >= 1: have/want == targetDisplay
+            want = 10;
+            have = Math.Max(1, (int)Math.Round(targetDisplay * want));
+        }
+        else
+        {
+            // rate < 1: want/have == targetDisplay  =>  have/want == 1/targetDisplay
+            have = 10;
+            want = Math.Max(1, (int)Math.Round(targetDisplay * have));
         }
 
-        // Express the target as the simplest coprime whole-number pair.
-        var want = 10;
-        var have = Math.Max(1, (int)Math.Round(target * want));
+        // Guarantee strictly below best competing in display space.
+        while (true)
+        {
+            var d = have / (double)want;
+            var shown = d >= 1 ? d : 1.0 / d;
+            if (shown < bestDisplay || have <= 1 && want <= 1) break;
+            if (bestRate >= 1) have = Math.Max(1, have - 1); // lower have/want
+            else want = Math.Max(1, want - 1);                 // lower want/have
+            if (have <= 1 && want <= 1) break;
+        }
+
         var g = Gcd(have, want);
-        have /= g;
-        want /= g;
+        if (g > 1) { have /= g; want /= g; }
 
         _suggestedRate = (double)have / want;
         _wantQty = want;
@@ -402,8 +411,8 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
     }
 
     // Competing maker orders on the offered side: "Give X offered for 1 wanted".
-    // Best competing offer = max offered-per-wanted; suggested = best + offset (big ratios)
-    // or smallest coprime above best within tolerance (mid ratios).
+    // Best competing offer = max offered-per-wanted (after volume filtering).
+    // Suggested = gentle one-decimal undercut below best (see ApplyCoprimeSuggestion).
     // Ignores listings whose ListedCount is below MinListedCountPct% of the max count
     // (filters lone whale/small-count outliers before picking best competing price).
     private double ComputeSuggestedRate(CurrencyExchangePanel panel)
@@ -450,87 +459,7 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         return (num / g, den / g);
     }
 
-    // Find the simplest coprime fraction a/b (a=offered, b=wanted) with
-    //  a/b > rate, a/b - rate <= tolerance, 1 <= a,b <= maxBound.
-    // Pick smallest (a+b), then smallest a/b. Fallback 1/1.
-    private static (int num, int den) FindCoprimeApproximationAbove(double rate, int maxBound, double tolerance)
-    {
-        var bestNum = 1;
-        var bestDen = 1;
-        var bestSum = int.MaxValue;
-        var bestVal = double.MaxValue;
-
-        for (var b = 1; b <= maxBound; b++)
-        {
-            var a = (int)Math.Floor(rate * b) + 1; // smallest a with a/b > rate
-            if (a < 1) a = 1;
-            if (a > maxBound) continue;
-
-            var g = Gcd(a, b);
-            if (g != 1) continue; // must be coprime
-
-            var val = (double)a / b;
-            if (val <= rate) continue;
-            if (val - rate > tolerance) continue;
-
-            var sum = a + b;
-            if (sum < bestSum || (sum == bestSum && val < bestVal))
-            {
-                bestSum = sum;
-                bestVal = val;
-                bestNum = a;
-                bestDen = b;
-            }
-        }
-
-        if (bestSum == int.MaxValue)
-        {
-            return (1, 1);
-        }
-
-        return (bestNum, bestDen);
-    }
-
-    // Coprime fraction strictly BELOW rate, closest to rate (largest value)
-    // within tolerance. Used to undercut mid-range ratios.
-    private static (int num, int den) FindCoprimeApproximationBelow(double rate, int maxBound, double tolerance)
-    {
-        var bestNum = 0;
-        var bestDen = 1;
-        var bestVal = double.MinValue;
-        var bestSum = int.MaxValue;
-
-        for (var b = 1; b <= maxBound; b++)
-        {
-            var a = (int)Math.Ceiling(rate * b) - 1; // largest a with a/b < rate
-            if (a < 1) continue;
-            if (a > maxBound) a = maxBound;
-            if (a < 1) continue;
-
-            var g = Gcd(a, b);
-            if (g != 1) continue;
-
-            var val = (double)a / b;
-            if (val >= rate) continue;
-            if (rate - val > tolerance) continue;
-
-            if (bestNum == 0 || (a + b) < bestSum || ((a + b) == bestSum && val > bestVal))
-            {
-                bestVal = val;
-                bestSum = a + b;
-                bestNum = a;
-                bestDen = b;
-            }
-        }
-
-        if (bestNum == 0)
-        {
-            // Fallback: 1 less in numerator if possible, else 1/2.
-            return rate > 1 ? ((int)Math.Floor(rate), 1) : (1, 2);
-        }
-
-        return (bestNum, bestDen);
-    }
+    
 
     private void DrawTradeOfferPanel(BaseItemType wanted, BaseItemType offered, int realWant, int realHave)
     {
