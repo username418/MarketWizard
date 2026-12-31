@@ -337,19 +337,20 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         var bestRate = ComputeSuggestedRate(panel);
         _bestCompetingRate = bestRate;
 
-        ComputeSuggestion(bestRate, Settings.PriceOffset.Value, 2.0); // normal: nearest 0.5 below
+        ComputeSuggestion(bestRate, Settings.PriceOffset.Value, 2.0, Settings.SuggestAbove.Value); // normal: nearest 0.5 below (or above if toggled)
 
         if (_wantQty < 1) _wantQty = 1;
         if (_haveQty < 1) _haveQty = 1;
         _suggestedRate = (double)_haveQty / _wantQty;
     }
 
-    // Compute the suggested offer. precision is the display-space undercut step
-    // (2.0 = nearest 0.5 below, 10.0 = nearest 0.1 below).
-    private void ComputeSuggestion(double bestRate, int offset, double precision)
+    // Compute the suggested offer. precision is the display-space step
+    // (2.0 = nearest 0.5, 10.0 = nearest 0.1). above flips the direction so the
+    // suggestion lands ABOVE the best competing price instead of undercutting it.
+    private void ComputeSuggestion(double bestRate, int offset, double precision, bool above)
     {
-        // "-1 method" for inverted ratios at 1:6 and up (whole-number undercut).
-        if (bestRate < 1.0 && 1.0 / bestRate >= 6.0)
+        // "-1 method" (whole-number undercut) only when undercutting (below).
+        if (!above && bestRate < 1.0 && 1.0 / bestRate >= 6.0)
         {
             var wantQty = Math.Max(1, (int)Math.Round(1.0 / bestRate - 1.0));
             _haveQty = 1;
@@ -358,32 +359,46 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
             return;
         }
 
-        // Big ratios: smallest integer strictly above best (top of book).
+        // Big ratios: direction-aware (above = floor+offset, below = ceil-offset).
         if (bestRate >= 5.0)
         {
             var wantQty = Math.Max(1, Settings.DefaultWantQty.Value);
+            if (above)
+                _haveQty = Math.Max(1, (int)Math.Floor(bestRate * wantQty) + offset);
+            else
+                _haveQty = Math.Max(1, (int)Math.Ceiling(bestRate * wantQty) - offset);
             _wantQty = wantQty;
-            _haveQty = Math.Max(1, (int)Math.Floor(bestRate * wantQty) + offset);
             _suggestedRate = (double)_haveQty / _wantQty;
             return;
         }
 
-        ApplyCoprimeSuggestion(bestRate, offset, precision);
+        ApplyCoprimeSuggestion(bestRate, offset, precision, above);
     }
 
-    // Undercut the best competing price in displayed "1:X" space (always >= 1):
-    // round best down to the nearest precision step below (2.0 -> 0.5 steps,
-    // 10.0 -> 0.1 steps) so the suggestion is a clean undercut. Works in
-    // display space so the < 1 inversion doesn't flip the direction.
-    private void ApplyCoprimeSuggestion(double bestRate, int offset, double precision)
+    // Suggest a price relative to the best competing price in displayed "1:X" space
+    // (always >= 1). Rounds to the nearest precision step away from best:
+    // below (default) floors under best, above (toggled) ceils over best.
+    // Works in display space so the < 1 inversion doesn't flip the direction.
+    private void ApplyCoprimeSuggestion(double bestRate, int offset, double precision, bool above)
     {
         // Best competing rate expressed in the displayed "1:X" form.
         var bestDisplay = bestRate >= 1 ? bestRate : 1.0 / bestRate;
 
-        // Undercut by rounding down to a precision step below in display space.
-        var targetDisplay = Math.Floor(bestDisplay * precision) / precision;
-        if (targetDisplay >= bestDisplay) targetDisplay -= 1.0 / precision; // strictly below best
-        if (targetDisplay <= 0) targetDisplay = Math.Max(1.0 / precision, bestDisplay - offset);
+        double targetDisplay;
+        if (above)
+        {
+            // Ceil to a precision step over best.
+            targetDisplay = Math.Ceiling(bestDisplay * precision) / precision;
+            if (targetDisplay <= bestDisplay) targetDisplay += 1.0 / precision; // strictly above best
+            if (targetDisplay <= 0) targetDisplay = bestDisplay + 1.0 / precision;
+        }
+        else
+        {
+            // Floor to a precision step under best.
+            targetDisplay = Math.Floor(bestDisplay * precision) / precision;
+            if (targetDisplay >= bestDisplay) targetDisplay -= 1.0 / precision; // strictly below best
+            if (targetDisplay <= 0) targetDisplay = Math.Max(1.0 / precision, bestDisplay - offset);
+        }
 
         var baseDen = Math.Max(1, (int)precision);
         int have, want;
@@ -400,14 +415,21 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
             want = Math.Max(1, (int)Math.Round(targetDisplay * have));
         }
 
-        // Guarantee strictly below best competing in display space.
+        // Guarantee the correct strict direction vs best competing in display space.
         while (true)
         {
             var d = have / (double)want;
             var shown = d >= 1 ? d : 1.0 / d;
-            if (shown < bestDisplay || (have <= 1 && want <= 1)) break;
-            if (bestRate >= 1) have = Math.Max(1, have - 1); // lower have/want
-            else want = Math.Max(1, want - 1);                 // lower want/have
+            var ok = above ? shown > bestDisplay : shown < bestDisplay;
+            if (ok || (have <= 1 && want <= 1)) break;
+            if (bestRate >= 1)
+            {
+                if (above) have = Math.Max(1, have + 1); else have = Math.Max(1, have - 1);
+            }
+            else
+            {
+                if (above) want = Math.Max(1, want + 1); else want = Math.Max(1, want - 1);
+            }
             if (have <= 1 && want <= 1) break;
         }
 
@@ -421,7 +443,8 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
 
     // Competing maker orders on the offered side: "Give X offered for 1 wanted".
     // Best competing offer = max offered-per-wanted (after volume filtering).
-    // Suggested = gentle one-decimal undercut below best (see ApplyCoprimeSuggestion).
+    // Suggested = precision-step away from best (below by default, above if
+    // SuggestAbove is toggled) (see ComputeSuggestion/ApplyCoprimeSuggestion).
     // Ignores listings whose ListedCount is below MinListedCountPct% of the max count
     // (filters lone whale/small-count outliers before picking best competing price).
     private double ComputeSuggestedRate(CurrencyExchangePanel panel)
@@ -481,7 +504,16 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         var rate = _wantQty > 0 ? _haveQty / (double)_wantQty : 0;
         ImGui.Text($"Ratio: 1:{(rate >= 1 ? rate : 1.0 / rate):F4} {offered.BaseName} per {wanted.BaseName}");
         ImGui.Text($"Best competing: 1:{(_bestCompetingRate >= 1 ? _bestCompetingRate : 1.0 / _bestCompetingRate):F4} {offered.BaseName} per {wanted.BaseName}");
-        ImGui.Text($"Suggested: 1:{(_suggestedRate >= 1 ? _suggestedRate : 1.0 / _suggestedRate):F4} (undercut best)");
+        ImGui.Text($"Suggested: 1:{(_suggestedRate >= 1 ? _suggestedRate : 1.0 / _suggestedRate):F4} {(Settings.SuggestAbove.Value ? "above best" : "undercut best")}");
+        ImGui.SameLine();
+        ImGui.Text("Suggest above best:");
+        ImGui.SameLine();
+        var suggestAbove = Settings.SuggestAbove.Value;
+        if (ImGui.Checkbox("##mwSuggestAbove", ref suggestAbove))
+        {
+            Settings.SuggestAbove.Value = suggestAbove;
+            RefreshSuggestion(GameController.IngameState.IngameUi.CurrencyExchangePanel);
+        }
 
         ImGui.Separator();
         ImGui.Text("Multiply both sides (keeps ratio):");
@@ -505,7 +537,7 @@ public class MarketWizard : BaseSettingsPlugin<MarketWizardSettings>
         ImGui.SameLine();
         if (ImGui.SmallButton("Aggressive##mwAggressive"))
         {
-            ComputeSuggestion(_bestCompetingRate, Settings.PriceOffset.Value, 10.0); // aggressive: nearest 0.1 below
+            ComputeSuggestion(_bestCompetingRate, Settings.PriceOffset.Value, 10.0, Settings.SuggestAbove.Value); // aggressive: nearest 0.1 (direction per toggle)
         }
 
         ImGui.SameLine();

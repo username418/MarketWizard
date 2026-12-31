@@ -24,4 +24,8 @@ public class MarketWizardSettings : ISettings
     //Ignore order-book listings whose count is below this % of the max count
     //(filters lone whale/small-count outliers before picking best competing price).
     public RangeNode<int> MinListedCountPct { get; set; } = new RangeNode<int>(1, 0, 100);
+
+    //When true the suggested offer goes ABOVE the best competing price; when false
+    // (default) it goes BELOW (undercut).
+    public ToggleNode SuggestAbove { get; set; } = new ToggleNode(false);
 }
